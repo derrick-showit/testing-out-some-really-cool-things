@@ -1,0 +1,7 @@
+node_modules/
+artifacts/
+cache/
+out/
+# Claim codes and their QR codes are secrets: anyone with a code can mint that mat.
+private/
+.env

@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claim Your Mat</title>
+<meta name="description" content="Verify your Self-Healing claim code, mint your on-chain mat, and cut it. Every cut heals.">
+<meta name="theme-color" content="#1a1a1a">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<style>
+  :root {
+    --paper: #f4f1ea;
+    --ink: #1a1a1a;
+    --muted: #5d5a54;
+    --line: #d9d4c8;
+    --green: #008069;
+    --green-deep: #04382e;
+    --yellow: #f7cc0f;
+    --card: #fffdf8;
+    --bad: #a3321d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #141413; --ink: #f1eee6; --muted: #a29e95; --line: #34322e; --card: #1d1c1a; --bad: #ef8a73;
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper: #141413; --ink: #f1eee6; --muted: #a29e95; --line: #34322e; --card: #1d1c1a; --bad: #ef8a73;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 "Courier Prime", "Courier New", ui-monospace, Menlo, monospace;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+  .brand { font: italic 26px Georgia, serif; color: var(--ink); text-decoration: none; }
+  .net { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: clamp(24px, 5vw, 34px); line-height: 1.15; margin: 0 0 8px; letter-spacing: -.01em; }
+  p.lede { color: var(--muted); margin: 0 0 24px; max-width: 56ch; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  label { display: block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input {
+    flex: 1 1 240px; min-width: 0; font: inherit; font-size: 20px; letter-spacing: .12em; text-transform: uppercase;
+    padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink);
+  }
+  input:focus { outline: none; border-color: var(--green); }
+  button, .btn {
+    font: inherit; font-size: 15px; letter-spacing: .04em; cursor: pointer; text-decoration: none; text-align: center;
+    padding: 12px 18px; border-radius: 8px; border: 1.5px solid var(--green); background: var(--green); color: #fff;
+  }
+  button.ghost, .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { margin-top: 14px; min-height: 1.5em; font-size: 15px; }
+  .status.bad { color: var(--bad); }
+  .hidden { display: none !important; }
+  .stage { margin-top: 28px; }
+  .mat {
+    position: relative; width: 100%; aspect-ratio: 3 / 2; border-radius: 10px; overflow: hidden;
+    background: var(--green); box-shadow: 0 14px 40px rgba(0,0,0,.18);
+  }
+  .mat img { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 1.4s ease; }
+  .mat svg.overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .mat.can-cut svg.overlay { cursor: crosshair; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .meta b { color: var(--ink); font-weight: 700; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .hint { font-size: 14px; color: var(--muted); margin-top: 12px; }
+  .wallets { display: grid; gap: 10px; margin-top: 14px; }
+  footer { margin-top: 48px; font-size: 13px; color: var(--muted); }
+  footer a { color: inherit; }
+  @media (prefers-reduced-motion: reduce) { .mat img { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="https://self-healing.art">Self-Healing</a>
+    <span class="net" id="net"></span>
+  </header>
+
+  <!-- 1. Verify -->
+  <section id="verify">
+    <h1 id="title">Claim your mat</h1>
+    <p class="lede" id="lede">Your mat came with a claim code. Enter it to mint its twin on Ethereum: a mat you can cut, that heals itself within a block or two.</p>
+    <div class="card">
+      <label for="code">Claim code</label>
+      <form class="row" id="codeForm">
+        <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="24">
+        <button id="verifyBtn" type="submit">Verify</button>
+      </form>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+
+      <div id="claimBox" class="hidden">
+        <div class="actions">
+          <button id="connectBtn" type="button">Connect wallet</button>
+          <button id="claimBtn" type="button" class="hidden">Mint my mat</button>
+        </div>
+        <div id="noWallet" class="hidden">
+          <p class="hint">No wallet in this browser. Open this page in your wallet app. Your code comes with you:</p>
+          <div class="wallets">
+            <a class="btn ghost" id="mmLink">Open in MetaMask</a>
+            <a class="btn ghost" id="cbLink">Open in Coinbase Wallet</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. The mat -->
+  <section class="stage" id="stage">
+    <div class="mat" id="mat" aria-label="Your mat, drawn from the chain">
+      <img id="imgA" alt="">
+      <img id="imgB" alt="" style="opacity:0">
+      <svg class="overlay" id="overlay" viewBox="0 0 1800 1200" aria-hidden="true"></svg>
+    </div>
+    <div class="meta" id="meta"></div>
+    <div class="actions hidden" id="cutActions">
+      <button id="cutBtn" type="button" disabled>Cut</button>
+      <button id="clearBtn" type="button" class="ghost" disabled>Clear</button>
+    </div>
+    <p class="hint" id="cutHint"></p>
+  </section>
+
+  <footer>
+    Drawn entirely by the contract, every block. <a id="contractLink" target="_blank" rel="noopener">View contract</a>
+  </footer>
+</main>
+
+<script>
+/* ─── Configuration ─────────────────────────────────────────────────
+   Set these after deploying. CHAIN_ID 1 = Ethereum, 11155111 = Sepolia. */
+const CONFIG = Object.assign({
+  CONTRACT: "0x0000000000000000000000000000000000000000",
+  CHAIN_ID: 11155111,
+  CHAIN_NAME: "Sepolia",
+  READ_RPC: "https://ethereum-sepolia-rpc.publicnode.com",
+  EXPLORER: "https://sepolia.etherscan.io",
+  BLOCK_POLL_MS: 3000,
+}, window.SELF_HEALING_CONFIG || {});
+
+const ABI = [
+  "function codeStatus(address) view returns (uint256 tokenId, address holder)",
+  "function claimDigest(address) view returns (bytes32)",
+  "function claim(address to, bytes signature) returns (uint256)",
+  "function cut(uint256 tokenId, uint256[] cuts)",
+  "function svg(uint256) view returns (string)",
+  "function ownerOf(uint256) view returns (address)",
+  "function cutCount(uint256) view returns (uint256)",
+  "function openCuts(uint256,uint256) view returns (uint256[4][] lines, uint256[] ages)",
+  "function healBlocks() view returns (uint256)",
+  "function MAX_CUTS() view returns (uint256)",
+];
+
+/* ─── Claim codes (must match lib/codes.js) ─────────────────────── */
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const normalize = (s) => String(s).toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1").replace(/[^0-9A-Z]/g, "");
+const wellFormed = (s) => { const c = normalize(s); return c.length === 16 && [...c].every((ch) => ALPHABET.includes(ch)); };
+const formatCode = (s) => (normalize(s).match(/.{1,4}/g) || []).join("-");
+const codeWallet = (s) => new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes("self-healing-mat:v1:" + normalize(s))));
+
+/* ─── State ─────────────────────────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const reader = new ethers.JsonRpcProvider(CONFIG.READ_RPC, CONFIG.CHAIN_ID, { staticNetwork: true });
+const matRead = new ethers.Contract(CONFIG.CONTRACT, ABI, reader);
+let account = null, signer = null;
+let tokenId = null, owner = null, healBlocks = 2, maxCuts = 8;
+let lastBlock = -1, lastSvg = "", showingA = true;
+let drafts = [], pending = [], drawing = null;
+
+$("net").textContent = CONFIG.CHAIN_NAME;
+$("contractLink").href = `${CONFIG.EXPLORER}/address/${CONFIG.CONTRACT}`;
+
+function say(msg, bad = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("bad", bad); }
+const short = (a) => a.slice(0, 6) + "…" + a.slice(-4);
+const pad = (n) => String(n).padStart(3, "0");
+const errText = (e) => (e && (e.shortMessage || e.reason || e.info?.error?.message || e.message)) || String(e);
+
+/* ─── Read the code from the QR link: #code=… or ?code=… ───────── */
+function codeFromUrl() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const q = new URLSearchParams(location.search);
+  return h.get("code") || q.get("code") || "";
+}
+function matFromUrl() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  return h.get("mat") || new URLSearchParams(location.search).get("mat");
+}
+
+/* ─── 1. Verify ─────────────────────────────────────────────────── */
+async function verify() {
+  const raw = $("code").value;
+  $("claimBox").classList.add("hidden");
+  if (!wellFormed(raw)) return say("A claim code is 16 letters and numbers, like ABCD-EFGH-JKMN-PQRS.", true);
+  $("code").value = formatCode(raw);
+  say("Checking…");
+  try {
+    const [id, holder] = await matRead.codeStatus(codeWallet(raw).address);
+    if (id === 0n) return say("That code isn't one of ours. Check for a mistyped character, or reply to your order email.", true);
+    await showMat(Number(id));
+    if (holder !== ethers.ZeroAddress) {
+      say(`This code has already been used. Mat No. ${pad(id)} belongs to ${short(holder)}.`);
+      return;
+    }
+    $("title").textContent = `Mat No. ${pad(id)} is waiting for you`;
+    say(account ? `Code verified. It will mint to ${short(account)}.` : "Code verified. Connect a wallet to mint it.");
+    $("claimBox").classList.remove("hidden");
+    setupWalletButtons();
+  } catch (e) {
+    say("Couldn't reach Ethereum just now. Try again in a moment. (" + errText(e) + ")", true);
+  }
+}
+
+/* ─── 2. Wallet ─────────────────────────────────────────────────── */
+function setupWalletButtons() {
+  const hasWallet = !!window.ethereum;
+  $("connectBtn").classList.toggle("hidden", !hasWallet || !!account);
+  $("claimBtn").classList.toggle("hidden", !account);
+  $("noWallet").classList.toggle("hidden", hasWallet);
+  const here = location.host + location.pathname + location.search + location.hash;
+  $("mmLink").href = "https://metamask.app.link/dapp/" + here;
+  $("cbLink").href = "https://go.cb-w.com/dapp?cb_url=" + encodeURIComponent(location.href);
+}
+
+async function connect() {
+  const browser = new ethers.BrowserProvider(window.ethereum);
+  await browser.send("eth_requestAccounts", []);
+  const hexId = "0x" + CONFIG.CHAIN_ID.toString(16);
+  const current = await browser.send("eth_chainId", []);
+  if (BigInt(current) !== BigInt(CONFIG.CHAIN_ID)) {
+    await browser.send("wallet_switchEthereumChain", [{ chainId: hexId }]);
+  }
+  const fresh = new ethers.BrowserProvider(window.ethereum);
+  signer = await fresh.getSigner();
+  account = await signer.getAddress();
+  setupWalletButtons();
+  refreshCutUi();
+}
+
+$("connectBtn").onclick = async () => {
+  try { say("Connecting…"); await connect(); say(`Connected. Mat No. ${pad(tokenId)} will mint to ${short(account)}.`); }
+  catch (e) { say("Wallet didn't connect: " + errText(e), true); }
+};
+
+async function claim() {
+  const code = $("code").value;
+  $("claimBtn").disabled = true;
+  try {
+    if (!signer) await connect();
+    say("Signing with your code (this happens on your device)…");
+    const digest = await matRead.claimDigest(account);
+    const sig = await codeWallet(code).signMessage(ethers.getBytes(digest));
+    say("Confirm the mint in your wallet…");
+    const tx = await new ethers.Contract(CONFIG.CONTRACT, ABI, signer).claim(account, sig);
+    say("Minting… waiting for the next block.");
+    await tx.wait();
+    owner = account;
+    $("verify").querySelector(".card").classList.add("hidden");
+    $("title").textContent = `Mat No. ${pad(tokenId)} is yours`;
+    $("lede").textContent = "Drag across it to cut. Every cut heals within " + healBlocks + (healBlocks == 1 ? " block." : " blocks.");
+    say("Minted. Make your first cut.");
+    history.replaceState(null, "", location.pathname + "#mat=" + tokenId);
+    refreshCutUi();
+    tick(true);
+  } catch (e) {
+    console.error(e);
+    say("Mint didn't go through: " + errText(e), true);
+  } finally {
+    $("claimBtn").disabled = false;
+  }
+}
+$("claimBtn").onclick = claim;
+$("codeForm").onsubmit = (e) => { e.preventDefault(); verify(); };
+
+/* ─── 3. The mat, live from chain ───────────────────────────────── */
+async function showMat(id) {
+  tokenId = id;
+  try { owner = await matRead.ownerOf(id); } catch { owner = null; }
+  $("stage").classList.remove("hidden");
+  await tick(true);
+  refreshCutUi();
+}
+
+async function tick(force = false) {
+  if (tokenId == null) return;
+  try {
+    const block = await reader.getBlockNumber();
+    if (!force && block === lastBlock) return;
+    lastBlock = block;
+    const [svg, count, open] = await Promise.all([
+      matRead.svg(tokenId, { blockTag: block }),
+      matRead.cutCount(tokenId, { blockTag: block }),
+      matRead.openCuts(tokenId, block, { blockTag: block }),
+    ]);
+    if (svg !== lastSvg) {
+      lastSvg = svg;
+      const next = showingA ? $("imgB") : $("imgA");
+      const prev = showingA ? $("imgA") : $("imgB");
+      next.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg)));
+      await next.decode().catch(() => {});
+      next.style.opacity = 1; prev.style.opacity = 0; showingA = !showingA;
+    }
+    const openN = open[0].length;
+    $("meta").innerHTML =
+      `<span>Mat <b>No. ${pad(tokenId)}</b></span>` +
+      `<span>Block <b>${block.toLocaleString()}</b></span>` +
+      `<span>Open cuts <b>${openN}</b></span>` +
+      `<span>Healed <b>${(Number(count) - openN).toLocaleString()}</b></span>` +
+      (owner ? `<span>Held by <b>${short(owner)}</b></span>` : `<span><b>Unclaimed</b></span>`);
+  } catch (e) { /* a missed poll is fine; try again next tick */ }
+}
+setInterval(tick, CONFIG.BLOCK_POLL_MS);
+
+/* ─── 4. Cutting ────────────────────────────────────────────────── */
+const canCut = () => account && owner && account.toLowerCase() === owner.toLowerCase();
+
+function refreshCutUi() {
+  const ok = canCut();
+  $("mat").classList.toggle("can-cut", !!ok);
+  $("cutActions").classList.toggle("hidden", !ok);
+  $("cutBtn").disabled = !drafts.length;
+  $("clearBtn").disabled = !drafts.length;
+  $("cutBtn").textContent = drafts.length > 1 ? `Make ${drafts.length} cuts` : "Cut";
+  $("cutHint").textContent = !ok ? (owner && !account ? "Connect the wallet that holds this mat to cut it." : "")
+    : drafts.length ? `${drafts.length} of ${maxCuts} cuts drawn. One transaction makes them all.`
+    : `Drag across the mat to draw a cut (up to ${maxCuts} at once).`;
+  drawOverlay();
+}
+
+function matPoint(evt) {
+  const svg = $("overlay");
+  const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return [Math.max(0, Math.min(1800, Math.round(p.x))), Math.max(0, Math.min(1200, Math.round(p.y)))];
+}
+
+function line(c, cls) {
+  return `<line x1="${c[0]}" y1="${c[1]}" x2="${c[2]}" y2="${c[3]}" class="${cls}"/>`;
+}
+function drawOverlay() {
+  const svg = $("overlay");
+  const style = `<style>.draft{stroke:#fff;stroke-width:4;stroke-dasharray:14 10;stroke-linecap:round}
+    .pending{stroke:#04382e;stroke-width:6;stroke-linecap:round;opacity:.55;stroke-dasharray:2 10}</style>`;
+  svg.innerHTML = style + pending.map((c) => line(c, "pending")).join("") +
+    drafts.map((c) => line(c, "draft")).join("") + (drawing ? line(drawing, "draft") : "");
+}
+
+$("overlay").addEventListener("pointerdown", (e) => {
+  if (!canCut() || drafts.length >= maxCuts) return;
+  const [x, y] = matPoint(e);
+  drawing = [x, y, x, y];
+  e.target.setPointerCapture?.(e.pointerId);
+});
+$("overlay").addEventListener("pointermove", (e) => {
+  if (!drawing) return;
+  const [x, y] = matPoint(e);
+  drawing[2] = x; drawing[3] = y; drawOverlay();
+});
+const endDraw = () => {
+  if (!drawing) return;
+  if (Math.hypot(drawing[2] - drawing[0], drawing[3] - drawing[1]) > 20) drafts.push(drawing);
+  drawing = null; refreshCutUi();
+};
+$("overlay").addEventListener("pointerup", endDraw);
+$("overlay").addEventListener("pointercancel", endDraw);
+
+$("clearBtn").onclick = () => { drafts = []; refreshCutUi(); };
+$("cutBtn").onclick = async () => {
+  const batch = drafts; drafts = [];
+  pending = pending.concat(batch); refreshCutUi();
+  const packed = batch.map(([a, b, c, d]) => (BigInt(a) << 48n) | (BigInt(b) << 32n) | (BigInt(c) << 16n) | BigInt(d));
+  try {
+    $("cutHint").textContent = "Confirm the cut in your wallet…";
+    const tx = await new ethers.Contract(CONFIG.CONTRACT, ABI, signer).cut(tokenId, packed);
+    $("cutHint").textContent = "Cutting… it lands in the next block, then starts to heal.";
+    await tx.wait();
+    $("cutHint").textContent = `Cut. Watch it heal over the next ${healBlocks} ${healBlocks == 1 ? "block" : "blocks"}.`;
+    await tick(true);
+  } catch (e) {
+    drafts = batch.concat(drafts);
+    $("cutHint").textContent = "The cut didn't go through: " + errText(e);
+  } finally {
+    pending = pending.filter((c) => !batch.includes(c));
+    drawOverlay();
+    $("cutBtn").disabled = !drafts.length; $("clearBtn").disabled = !drafts.length;
+  }
+};
+
+/* ─── Start ─────────────────────────────────────────────────────── */
+(async () => {
+  $("stage").classList.add("hidden");
+  try {
+    healBlocks = Number(await matRead.healBlocks());
+    maxCuts = Number(await matRead.MAX_CUTS());
+  } catch {}
+  if (window.ethereum) {
+    window.ethereum.on?.("accountsChanged", (a) => { account = a[0] || null; refreshCutUi(); });
+    const accs = await window.ethereum.request({ method: "eth_accounts" }).catch(() => []);
+    if (accs.length) { try { await connect(); } catch {} }
+  }
+  const m = matFromUrl();
+  const c = codeFromUrl();
+  if (c) { $("code").value = formatCode(c); verify(); }
+  else if (m) {
+    $("verify").querySelector(".card").classList.add("hidden");
+    $("title").textContent = `Mat No. ${pad(m)}`;
+    $("lede").textContent = "A cutting mat that lives on Ethereum. Every cut heals within a block or two.";
+    await showMat(Number(m));
+  }
+})();
+</script>
+</body>
+</html>
